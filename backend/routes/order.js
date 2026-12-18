@@ -64,7 +64,7 @@ router.post('/', auth, async (req, res) => {
 // Delete an order (User can delete their own, Admin can delete any)
 router.delete('/:id', auth, async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id);
+    const order = await Order.findByPk(req.params.id);
     if (!order) {
       return res.status(404).json({ msg: 'Order not found' });
     }
@@ -73,7 +73,7 @@ router.delete('/:id', auth, async (req, res) => {
       return res.status(403).json({ msg: 'Access denied to delete this order' });
     }
 
-    await order.deleteOne();
+    await order.destroy();
     console.log(`✅ Order ${req.params.id} removed successfully`);
     res.json({ success: true, msg: 'Order removed successfully' });
   } catch (err) {
@@ -85,7 +85,10 @@ router.delete('/:id', auth, async (req, res) => {
 // Get user's own orders (MUST be placed before /:id)
 router.get('/my', auth, async (req, res) => {
   try {
-    const orders = await Order.find({ userId: req.user.id }).sort({ createdAt: -1 });
+    const orders = await Order.findAll({
+      where: { userId: req.user.id },
+      order: [['createdAt', 'DESC']]
+    });
     res.json({ success: true, orders });
   } catch (err) {
     res.status(500).json({ msg: 'Failed to fetch your orders' });
@@ -98,7 +101,14 @@ router.get('/all', auth, async (req, res) => {
     if (req.user.role !== 'admin') {
       return res.status(403).json({ msg: 'Access denied. Admin only.' });
     }
-    const orders = await Order.find().populate('userId', 'name email').sort({ createdAt: -1 });
+    const orders = await Order.findAll({
+      include: [{
+        model: User,
+        as: 'user',
+        attributes: ['id', 'name', 'email']
+      }],
+      order: [['createdAt', 'DESC']]
+    });
     res.json({ success: true, orders });
   } catch (err) {
     res.status(500).json({ msg: 'Failed to fetch all orders' });
@@ -108,7 +118,13 @@ router.get('/all', auth, async (req, res) => {
 // Get single order by ID
 router.get('/:id', auth, async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id).populate('userId', 'name email');
+    const order = await Order.findByPk(req.params.id, {
+      include: [{
+        model: User,
+        as: 'user',
+        attributes: ['id', 'name', 'email']
+      }]
+    });
     
     if (!order) {
       return res.status(404).json({ msg: 'Order not found' });
@@ -130,7 +146,7 @@ router.patch('/:id/status', auth, async (req, res) => {
     if (req.user.role !== 'admin') return res.status(403).json({ msg: 'Admin access required' });
     
     const { status } = req.body;
-    const order = await Order.findById(req.params.id);
+    const order = await Order.findByPk(req.params.id);
     if (!order) return res.status(404).json({ msg: 'Order not found' });
     
     order.status = status;

@@ -1,12 +1,17 @@
-import React from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useState } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { removeToken, removeUser, getUser } from '../utils/auth';
-import { useLanguage } from '../context/LanguageContext';
+import { useSiteConfig } from '../context/SiteConfigContext';
 
 const Navbar = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const user = getUser();
-  const { language, setLanguage, t } = useLanguage();
+  const { config } = useSiteConfig();
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const branding = config.branding || {};
+  const enabledFeatures = (config.features || []).filter((f) => f.enabled !== false);
 
   const handleLogout = () => {
     removeToken();
@@ -14,49 +19,72 @@ const Navbar = () => {
     navigate('/login');
   };
 
+  const navItems = [
+    { path: '/dashboard', label: 'Dashboard' },
+    ...enabledFeatures.map((f) => ({ path: f.path, label: f.navLabel || f.title }))
+  ];
+
+  if (user?.role === 'admin') {
+    navItems.push({ path: '/admin', label: 'Admin' });
+  }
+
+  const userInitial = user?.name ? user.name.charAt(0).toUpperCase() : 'F';
+
   return (
     <nav className="navbar">
       <div className="navbar-content">
-        <h1 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          🌾 Agri 360
-        </h1>
-        <ul className="navbar-menu">
-          <li><Link to="/dashboard">{t('navDashboard')}</Link></li>
-          <li><Link to="/weather">{t('navWeather')}</Link></li>
-          <li><Link to="/crops">{t('navCrops')}</Link></li>
-          <li><Link to="/prices">{t('navPrices')}</Link></li>
-          <li><Link to="/disease">{t('navDisease')}</Link></li>
-          <li><Link to="/voice">{t('navVoice')}</Link></li>
-          <li><Link to="/order">{t('navOrder')}</Link></li>
-          <li><Link to="/my-orders">{t('navMyOrders')}</Link></li>
-          {user?.role === 'admin' && (
-            <li><Link to="/admin">{t('navAdmin')}</Link></li>
-          )}
-          <li>
-            <select 
-              value={language} 
-              onChange={(e) => setLanguage(e.target.value)}
-              style={{
-                background: 'rgba(255, 255, 255, 0.25)',
-                color: 'white',
-                border: '1px solid rgba(255, 255, 255, 0.4)',
-                borderRadius: '8px',
-                padding: '6px 12px',
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-                fontSize: '13px',
-                fontWeight: '600',
-                outline: 'none',
-                transition: 'all 0.3s'
-              }}
-            >
-              <option value="en" style={{ color: '#333' }}>English</option>
-              <option value="kn" style={{ color: '#333' }}>ಕನ್ನಡ (Kannada)</option>
-              <option value="hi" style={{ color: '#333' }}>हिन्दी (Hindi)</option>
-            </select>
-          </li>
-          <li><button onClick={handleLogout} style={{ padding: '6px 12px' }}>{t('navLogout')}</button></li>
-        </ul>
+        <Link to="/dashboard" className="navbar-brand" onClick={() => setMenuOpen(false)}>
+          <div className="navbar-logo-wrap">
+            <img
+              src={branding.logoUrl || '/agri360-logo.jpg'}
+              alt={`${branding.siteName || 'Agri 360'} Logo`}
+              className="navbar-logo-img"
+            />
+          </div>
+          <div className="navbar-brand-text">
+            <span className="navbar-title">{branding.siteName || 'Agri 360'}</span>
+            <span className="navbar-tagline">{branding.tagline || 'Smart Farming'}</span>
+          </div>
+        </Link>
+
+        <button
+          type="button"
+          className="navbar-toggle"
+          onClick={() => setMenuOpen(!menuOpen)}
+          aria-label="Toggle navigation menu"
+          aria-expanded={menuOpen}
+        >
+          {menuOpen ? '✕' : '☰'}
+        </button>
+
+        <div className={`navbar-right ${menuOpen ? 'open' : ''}`}>
+          <ul className="navbar-menu">
+            {navItems.map((item) => {
+              const isActive = location.pathname === item.path;
+              return (
+                <li key={item.path}>
+                  <Link
+                    to={item.path}
+                    className={isActive ? 'nav-link active' : 'nav-link'}
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    {item.label}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="navbar-actions">
+            <div className="navbar-user-pill" title={user?.email || 'Farmer Account'}>
+              <span className="user-avatar">{userInitial}</span>
+              <span className="user-name">{user?.name || 'Farmer'}</span>
+            </div>
+            <button type="button" onClick={handleLogout} className="logout-btn">
+              Logout
+            </button>
+          </div>
+        </div>
       </div>
     </nav>
   );

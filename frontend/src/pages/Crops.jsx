@@ -1,177 +1,531 @@
-import React, { useState } from 'react';
-import { cropAPI } from '../utils/api';
-import { useLanguage } from '../context/LanguageContext';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { cropAPI, weatherAPI } from '../utils/api';
+import { getUser } from '../utils/auth';
+
+const DISTRICT_CHIPS = [
+  { label: 'Kalaburagi (Gulbarga)', value: 'Kalaburagi', soil: 'black' },
+  { label: 'Raichur', value: 'Raichur', soil: 'black' },
+  { label: 'Bengaluru', value: 'Bengaluru', soil: 'red' },
+  { label: 'Belagavi', value: 'Belagavi', soil: 'black' },
+  { label: 'Mandya', value: 'Mandya', soil: 'alluvial' },
+  { label: 'Nashik', value: 'Nashik', soil: 'black' }
+];
+
+const SOIL_OPTIONS = [
+  { id: 'black', label: 'Black Cotton Soil' },
+  { id: 'red', label: 'Red Soil' },
+  { id: 'alluvial', label: 'Alluvial Soil' },
+  { id: 'loamy', label: 'Loamy Soil' },
+  { id: 'clay', label: 'Clay Soil' },
+  { id: 'sandy', label: 'Sandy Soil' }
+];
+
+const SEASONS = [
+  { id: 'kharif', label: 'Kharif (Jun–Oct)', icon: '🌧️' },
+  { id: 'rabi', label: 'Rabi (Nov–Mar)', icon: '❄️' },
+  { id: 'zaid', label: 'Zaid (Apr–Jun)', icon: '☀️' }
+];
+
+const WATER_LEVELS = [
+  { id: 'low', label: 'Low / Rainfed' },
+  { id: 'medium', label: 'Medium / Borewell' },
+  { id: 'high', label: 'High / Canal' }
+];
+
+const PREVIOUS_CROPS = [
+  'Red Gram (Tur Dal)',
+  'Paddy (Rice)',
+  'Cotton',
+  'Bengal Gram (Chana)',
+  'Soybean',
+  'Jowar (Sorghum)',
+  'Maize',
+  'Groundnut',
+  'None'
+];
 
 const Crops = () => {
-  const [formData, setFormData] = useState({ soilType: '', cropType: '', weather: '', disease: 'None' });
-  const [recommendations, setRecommendations] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const { t, language } = useLanguage();
+  const navigate = useNavigate();
+  const user = getUser();
+  const historyKey = `agri360_crop_plans_v2_${user?.id || 'guest'}`;
+  const activeWeatherKey = `agri360_weather_active_${user?.id || 'guest'}`;
 
-  const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+  const [formData, setFormData] = useState(() => {
+    let defaultDistrict = 'Kalaburagi';
+    let defaultVillage = '';
+    try {
+      const savedWx = JSON.parse(localStorage.getItem(activeWeatherKey) || 'null');
+      if (savedWx?.name) {
+        defaultVillage = savedWx.name;
+        defaultDistrict = savedWx.region?.split(',')[0]?.trim() || savedWx.name;
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      village: defaultVillage,
+      district: defaultDistrict,
+      state: '',
+      soilType: 'black',
+      season: 'kharif',
+      waterAvailability: 'low',
+      previousCrop: 'Red Gram (Tur Dal)',
+      continueSame: true,
+      desiredCrop: ''
+    };
+  });
+
+  const [planHistory, setPlanHistory] = useState(() => {
+    try {
+      const saved = localStorage.getItem(historyKey);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [detectingLoc, setDetectingLoc] = useState(false);
+  const [error, setError] = useState('');
+
+  const getCropIcon = (crop = '') => {
+    const c = crop.toLowerCase();
+    if (c.includes('paddy') || c.includes('rice') || c.includes('wheat') || c.includes('jowar') || c.includes('bajra') || c.includes('ragi')) return '🌾';
+    if (c.includes('cotton')) return '🌸';
+    if (c.includes('tur') || c.includes('red gram') || c.includes('chana') || c.includes('green gram') || c.includes('black gram') || c.includes('soybean')) return '🫘';
+    if (c.includes('sunflower') || c.includes('safflower') || c.includes('mustard')) return '🌻';
+    if (c.includes('maize')) return '🌽';
+    if (c.includes('chilli')) return '🌶️';
+    if (c.includes('potato')) return '🥔';
+    if (c.includes('tomato')) return '🍅';
+    if (c.includes('onion')) return '🧅';
+    if (c.includes('groundnut')) return '🥜';
+    if (c.includes('watermelon')) return '🍉';
+    if (c.includes('cucumber')) return '🥒';
+    if (c.includes('sugarcane')) return '🎋';
+    return '🌱';
   };
 
-  const getFertilizerSuggestions = (data) => {
-    const { cropType, soilType, weather, disease } = data;
-    
-    // Translated fertilizer response logic
-    let organic = { 
-      name: language === 'kn' ? 'ಕಾಂಪೋಸ್ಟ್ ಮತ್ತು ಬೇವಿನ ಹಿಂಡಿ' : language === 'hi' ? 'कम्पोस्ट और नीम की खली' : 'Compost & Neem Cake', 
-      quantity: language === 'kn' ? 'ಪ್ರತಿ ಎಕರೆಗೆ 2 ಟನ್' : language === 'hi' ? '2 टन प्रति एकड़' : '2 tons/acre', 
-      timing: language === 'kn' ? 'ಬಿತ್ತನೆಗೆ ಮುಂಚಿತವಾಗಿ ಮೂಲ ಅಪ್ಲಿಕೇಶನ್' : language === 'hi' ? 'बुवाई से पहले आधार प्रयोग' : 'Base application before sowing' 
-    };
-    
-    let chemical = { 
-      name: 'NPK 10:26:26', 
-      quantity: language === 'kn' ? 'ಪ್ರತಿ ಎಕರೆಗೆ 50 ಕೆಜಿ' : language === 'hi' ? '50 किलो प्रति एकड़' : '50 kg/acre', 
-      timing: language === 'kn' ? 'ಬಿತ್ತನೆ ಸಮಯದಲ್ಲಿ' : language === 'hi' ? 'बुवाई के समय' : 'At the time of sowing' 
-    };
+  const runPlanner = useCallback(
+    async (payload, save = true) => {
+      setLoading(true);
+      setError('');
+      try {
+        const res = await cropAPI.getRecommendations(payload);
+        setResult(res.data);
 
-    if (cropType === 'Rice') {
-      organic = { 
-        name: language === 'kn' ? 'ಹಸಿರು ಗೊಬ್ಬರ ಮತ್ತು ಅಜೊಲ್ಲಾ' : language === 'hi' ? 'हरी खाद और अजोला' : 'Green Manure & Azolla', 
-        quantity: language === 'kn' ? 'ಪ್ರತಿ ಎಕರೆಗೆ 5 ಟನ್' : language === 'hi' ? '5 टन प्रति एकड़' : '5 tons/acre', 
-        timing: language === 'kn' ? 'ನಾಟಿ ಮಾಡಲು 2 ವಾರಗಳ ಮೊದಲು ಸೇರಿಸಿ' : language === 'hi' ? 'रोपणी से 2 सप्ताह पहले मिलाएं' : 'Incorporate 2 weeks before transplanting' 
-      };
-      chemical = { 
-        name: language === 'kn' ? 'ಯೂರಿಯಾ (ಸಾರಜನಕ)' : language === 'hi' ? 'यूरिया (नाइट्रोजन)' : 'Urea (Nitrogen)', 
-        quantity: language === 'kn' ? 'ಪ್ರತಿ ಎಕರೆಗೆ 30 ಕೆಜಿ' : language === 'hi' ? '30 किलो प्रति एकड़' : '30 kg/acre', 
-        timing: language === 'kn' ? 'ಸಕ್ರಿಯ ಟಿಲ್ಲರಿಂಗ್ ಹಂತದಲ್ಲಿ ಟಾಪ್ ಡ್ರೆಸ್ಸಿಂಗ್' : language === 'hi' ? 'सक्रिय कल्ले निकलने की अवस्था में टॉप ड्रेसिंग' : 'Top dressing at active tillering stage' 
-      };
-    } else if (cropType === 'Wheat') {
-      organic = { 
-        name: language === 'kn' ? 'ಕೊಟ್ಟಿಗೆ ಗೊಬ್ಬರ' : language === 'hi' ? 'गोबर की खाद' : 'Farm Yard Manure', 
-        quantity: language === 'kn' ? 'ಪ್ರತಿ ಎಕರೆಗೆ 4 ಟನ್' : language === 'hi' ? '4 टन प्रति एकड़' : '4 tons/acre', 
-        timing: language === 'kn' ? 'ಭೂಮಿ ಸಿದ್ಧಪಡಿಸುವ ಸಮಯದಲ್ಲಿ' : language === 'hi' ? 'भूमि की तैयारी के दौरान' : 'During land preparation' 
-      };
-      chemical = { 
-        name: 'DAP', 
-        quantity: language === 'kn' ? 'ಪ್ರತಿ ಎಕರೆಗೆ 60 ಕೆಜಿ' : language === 'hi' ? '60 किलो प्रति एकड़' : '60 kg/acre', 
-        timing: language === 'kn' ? 'ಬಿತ್ತನೆ ಮಾಡುವಾಗ ಬೇಸಲ್ ಡೋಸ್' : language === 'hi' ? 'बुवाई के समय बेसल खुराक' : 'Basal dose at sowing' 
-      };
-    }
+        if (save) {
+          const entry = {
+            ...payload,
+            resolvedDistrict: res.data?.location?.district || payload.district,
+            savedAt: new Date().toISOString()
+          };
+          setPlanHistory((prev) => {
+            const key = `${entry.village}-${entry.district}-${entry.season}-${entry.previousCrop}`.toLowerCase();
+            const filtered = prev.filter(
+              (p) => `${p.village}-${p.district}-${p.season}-${p.previousCrop}`.toLowerCase() !== key
+            );
+            const next = [entry, ...filtered].slice(0, 5);
+            try {
+              localStorage.setItem(historyKey, JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+            return next;
+          });
+        }
+      } catch (err) {
+        setError(err.response?.data?.msg || 'Failed to generate regional crop plan.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [historyKey]
+  );
 
-    if (soilType === 'sandy') {
-      organic.quantity = language === 'kn' ? 'ನೀರು ಹಿಡಿದಿಟ್ಟುಕೊಳ್ಳುವಿಕೆಯನ್ನು ಸುಧಾರಿಸಲು 20% ಹೆಚ್ಚಿಸಿ' : language === 'hi' ? 'जल धारण क्षमता बढ़ाने के लिए 20% बढ़ाएं' : 'Increase by 20% to improve water retention';
-      chemical.timing += language === 'kn' ? ' (ಸಣ್ಣ ಪ್ರಮಾಣಗಳಲ್ಲಿ ವಿಭಜಿಸಿ)' : language === 'hi' ? ' (छोटे खुराक में विभाजित करें)' : ' (Split into smaller doses)';
-    }
+  useEffect(() => {
+    const initial = planHistory.length > 0 ? planHistory[0] : formData;
+    setFormData(initial);
+    runPlanner(initial, false);
+  }, []);
 
-    if (weather === 'heavy_rain') {
-      chemical.timing = language === 'kn' ? 'ಕೊಚ್ಚಿ ಹೋಗುವುದನ್ನು ತಡೆಯಲು ಮಳೆ ನಿಲ್ಲುವವರೆಗೆ ಅನ್ವಯಿಸುವುದನ್ನು ವಿಳಂಬಗೊಳಿಸಿ' : language === 'hi' ? 'बहाव को रोकने के लिए बारिश रुकने तक प्रयोग टालें' : 'Delay application until rain stops to prevent leaching';
-    }
-
-    if (disease !== 'None') {
-      organic.name += ' + Pseudomonas fluorescence';
-      chemical.name += language === 'kn' ? ` + ${disease} ಗೆ ನಿರ್ದಿಷ್ಟ ಶಿಲೀಂಧ್ರನಾಶಕ` : language === 'hi' ? ` + ${disease} के लिए विशिष्ट कवकनाशी` : ` + Specific Fungicide for ${disease}`;
-    }
-
-    return { organic, chemical };
+  const handleDetectLocation = () => {
+    if (!navigator.geolocation) return;
+    setDetectingLoc(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const res = await weatherAPI.getByCoords(pos.coords.latitude, pos.coords.longitude);
+          const loc = res.data?.location || {};
+          const regionParts = (loc.region || '').split(',').map((s) => s.trim());
+          const detectedDistrict = regionParts[0] || loc.name || '';
+          const detectedState = regionParts[regionParts.length - 1] || '';
+          const next = {
+            ...formData,
+            village: loc.name || '',
+            district: detectedDistrict,
+            state: detectedState
+          };
+          setFormData(next);
+          runPlanner(next, true);
+        } catch {
+          // ignore
+        } finally {
+          setDetectingLoc(false);
+        }
+      },
+      () => setDetectingLoc(false),
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+    );
   };
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    setLoading(true);
-    setTimeout(() => {
-      const suggestions = getFertilizerSuggestions(formData);
-      setRecommendations(suggestions);
-      setLoading(false);
-    }, 1000);
+    runPlanner(formData, true);
+  };
+
+  const handleDistrictChip = (chip) => {
+    const next = {
+      ...formData,
+      district: chip.value,
+      village: '',
+      soilType: chip.soil
+    };
+    setFormData(next);
+    runPlanner(next, true);
   };
 
   return (
-    <div className="container">
+    <div className="container page-shell">
       <div className="page-header">
-        <h2>{t('cropsTitle')}</h2>
-        <p>{t('cropsSubtitle')}</p>
+        <h2>🌱 Village &amp; District Crop Advisory</h2>
+        <p>
+          Enter your village or district, soil, water supply, and previous crop to get region-accurate crops with live APMC mandi prices.
+        </p>
       </div>
 
-      <div className="crop-form-card">
-        <form onSubmit={handleSubmit}>
-          <div className="crop-input-grid">
-            <div className="crop-input-group">
-              <label>🌾 {language === 'kn' ? 'ಬೆಳೆಯ ಪ್ರಕಾರ' : language === 'hi' ? 'फसल का प्रकार' : 'Crop Type'}</label>
-              <select name="cropType" value={formData.cropType} onChange={handleChange} required>
-                <option value="">{language === 'kn' ? 'ಬೆಳೆಯನ್ನು ಆರಿಸಿ' : language === 'hi' ? 'फसल चुनें' : 'Select Crop'}</option>
-                <option value="Rice">{language === 'kn' ? 'ಭತ್ತ (Rice)' : language === 'hi' ? 'धान (Rice)' : 'Rice'}</option>
-                <option value="Wheat">{language === 'kn' ? 'ಗೋಧಿ (Wheat)' : language === 'hi' ? 'गेहूं (Wheat)' : 'Wheat'}</option>
-                <option value="Tomato">{language === 'kn' ? 'ಟೊಮೆಟೊ (Tomato)' : language === 'hi' ? 'टमाटर (Tomato)' : 'Tomato'}</option>
-                <option value="Cotton">{language === 'kn' ? 'ಹತ್ತಿ (Cotton)' : language === 'hi' ? 'कपास (Cotton)' : 'Cotton'}</option>
-              </select>
-            </div>
-
-            <div className="crop-input-group">
-              <label>🌍 {language === 'kn' ? 'ಮಣ್ಣಿನ ಪ್ರಕಾರ' : language === 'hi' ? 'मिट्टी का प्रकार' : 'Soil Type'}</label>
-              <select name="soilType" value={formData.soilType} onChange={handleChange} required>
-                <option value="">{language === 'kn' ? 'ಮಣ್ಣಿನ ಪ್ರಕಾರವನ್ನು ಆರಿಸಿ' : language === 'hi' ? 'मिट्टी का प्रकार चुनें' : 'Select Soil Type'}</option>
-                <option value="clay">{language === 'kn' ? 'ಜೇಡಿ ಮಣ್ಣು' : language === 'hi' ? 'चिकनी मिट्टी (Clay)' : 'Clay Soil'}</option>
-                <option value="loamy">{language === 'kn' ? 'ರೇಷ್ಮೆ ಮಿಶ್ರಿತ ಮಣ್ಣು' : language === 'hi' ? 'दोमट मिट्टी (Loamy)' : 'Loamy Soil'}</option>
-                <option value="sandy">{language === 'kn' ? 'ಮರಳು ಮಿಶ್ರಿತ ಮಣ್ಣು' : language === 'hi' ? 'बलुई मिट्टी (Sandy)' : 'Sandy Soil'}</option>
-              </select>
-            </div>
-
-            <div className="crop-input-group">
-              <label>🌤️ {language === 'kn' ? 'ಪ್ರಸ್ತುತ ಹವಾಮಾನ' : language === 'hi' ? 'वर्तमान मौसम' : 'Current Weather'}</label>
-              <select name="weather" value={formData.weather} onChange={handleChange} required>
-                <option value="">{language === 'kn' ? 'ಹವಾಮಾನವನ್ನು ಆರಿಸಿ' : language === 'hi' ? 'मौसम चुनें' : 'Select Weather'}</option>
-                <option value="clear">{language === 'kn' ? 'ಸ್ವಚ್ಛ / ಬಿಸಿಲು' : language === 'hi' ? 'साफ़ / धूप' : 'Clear / Sunny'}</option>
-                <option value="cloudy">{language === 'kn' ? 'ಮೋಡ ಕವಿದ ವಾತಾವರಣ' : language === 'hi' ? 'बादल छाए रहना' : 'Cloudy'}</option>
-                <option value="light_rain">{language === 'kn' ? 'ಹಗುರವಾದ ಮಳೆ' : language === 'hi' ? 'हल्की बारिश' : 'Light Rain'}</option>
-                <option value="heavy_rain">{language === 'kn' ? 'ಭಾರೀ ಮಳೆ' : language === 'hi' ? 'भारी बारिश' : 'Heavy Rain'}</option>
-              </select>
-            </div>
-
-            <div className="crop-input-group">
-              <label>🦠 {language === 'kn' ? 'ಪತ್ತೆಯಾದ ರೋಗ (ಐಚ್ಛಿಕ)' : language === 'hi' ? 'पाया गया रोग (वैकल्पिक)' : 'Disease Detected (Optional)'}</label>
-              <select name="disease" value={formData.disease} onChange={handleChange}>
-                <option value="None">{language === 'kn' ? 'ಯಾವುದೂ ಇಲ್ಲ (ಆರೋಗ್ಯಕರ)' : language === 'hi' ? 'कोई नहीं (स्वस्थ)' : 'None (Healthy)'}</option>
-                <option value="Blight">{language === 'kn' ? 'ಲೀಫ್ ಬ್ಲೈಟ್ ರೋಗ' : language === 'hi' ? 'लीफ ब्लाइट' : 'Leaf Blight'}</option>
-                <option value="Mildew">{language === 'kn' ? 'ಪೌಡರ್ ಮಿಲ್ಡ್ಯೂ ರೋಗ' : language === 'hi' ? 'पाउडरी मिल्ड्यू' : 'Powdery Mildew'}</option>
-              </select>
-            </div>
+      {/* Saved Recent Plans */}
+      {planHistory.length > 0 && (
+        <div className="crop-history-bar">
+          <span className="recent-label">Recent Searches:</span>
+          <div className="recent-chips">
+            {planHistory.map((plan, idx) => (
+              <button
+                key={idx}
+                type="button"
+                className="recent-chip"
+                onClick={() => {
+                  setFormData(plan);
+                  runPlanner(plan, false);
+                }}
+              >
+                <span>📍</span>
+                <span className="recent-chip-name">
+                  {[plan.village, plan.resolvedDistrict || plan.district].filter(Boolean).join(', ') || 'My Field'}{' '}
+                  • {plan.season.toUpperCase()}
+                </span>
+              </button>
+            ))}
           </div>
+        </div>
+      )}
 
-          <button type="submit" className="crop-submit-btn" disabled={loading}>
-            {loading ? '⏳ ...' : t('cropsRecommendBtn')}
+      {/* Spacious Top Horizontal Planner Form */}
+      <form onSubmit={handleSubmit} className="crops-top-planner">
+        {/* Quick Regional Belt Chips */}
+        <div className="belt-chips-bar">
+          <span className="recent-label">Popular Regions:</span>
+          <div className="recent-chips">
+            {DISTRICT_CHIPS.map((chip) => (
+              <button
+                key={chip.value}
+                type="button"
+                className={`quick-chip ${
+                  formData.district.toLowerCase() === chip.value.toLowerCase() ? 'active' : ''
+                }`}
+                onClick={() => handleDistrictChip(chip)}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="detect-village-btn"
+            onClick={handleDetectLocation}
+            disabled={detectingLoc}
+          >
+            {detectingLoc ? 'Detecting...' : '📍 Detect My Village'}
           </button>
-        </form>
-      </div>
+        </div>
 
-      {recommendations && !loading && (
-        <div className="crop-results">
-          <h3 className="results-title">✨ {language === 'kn' ? `${formData.cropType} ಗೆ ಶಿಫಾರಸು ಮಾಡಿದ ರಸಗೊಬ್ಬರಗಳು` : language === 'hi' ? `${formData.cropType} के लिए अनुशंसित उर्वरक` : `Recommended Fertilizers for ${formData.cropType}`}</h3>
-          
-          <div className="crop-cards-grid">
-            {/* Organic Card */}
-            <div className="crop-card" style={{ borderTop: '4px solid #10b981' }}>
-              <div className="crop-icon-large">🌿</div>
-              <h4 className="crop-name">{language === 'kn' ? 'ಸಾವಯವ ವಿಧಾನ' : language === 'hi' ? 'जैविक दृष्टिकोण' : 'Organic Approach'}</h4>
-              <p className="crop-subtitle" style={{ marginTop: '10px', fontSize: '15px' }}>
-                <strong>{language === 'kn' ? 'ಗೊಬ್ಬರ:' : language === 'hi' ? 'उर्वरक:' : 'Fertilizer:'}</strong> {recommendations.organic.name}
-              </p>
-              <p className="crop-subtitle" style={{ margin: '5px 0', fontSize: '15px' }}>
-                <strong>{language === 'kn' ? 'ಪ್ರಮಾಣ:' : language === 'hi' ? 'मात्रा:' : 'Quantity:'}</strong> {recommendations.organic.quantity}
-              </p>
-              <p className="crop-subtitle" style={{ fontSize: '15px', color: '#059669' }}>
-                <strong>{language === 'kn' ? 'ಸಮಯ:' : language === 'hi' ? 'समय:' : 'Timing:'}</strong> {recommendations.organic.timing}
-              </p>
-            </div>
+        {/* Row 1: Location + Soil + Season */}
+        <div className="planner-row-grid four">
+          <div className="cp-field">
+            <label htmlFor="crop-village">🏘️ Village / Taluk</label>
+            <input
+              id="crop-village"
+              type="text"
+              placeholder="e.g., Afzalpur, Sindhanur, Vidyanagar..."
+              value={formData.village}
+              onChange={(e) => setFormData({ ...formData, village: e.target.value })}
+            />
+          </div>
 
-            {/* Chemical Card */}
-            <div className="crop-card" style={{ borderTop: '4px solid #3b82f6' }}>
-              <div className="crop-icon-large">🧪</div>
-              <h4 className="crop-name">{language === 'kn' ? 'ಸಾಂಪ್ರದಾಯಿಕ ರಾಸಾಯನಿಕ ವಿಧಾನ' : language === 'hi' ? 'पारंपरिक रासायनिक दृष्टिकोण' : 'Conventional Approach'}</h4>
-              <p className="crop-subtitle" style={{ marginTop: '10px', fontSize: '15px' }}>
-                <strong>{language === 'kn' ? 'ಗೊಬ್ಬರ:' : language === 'hi' ? 'उर्वरक:' : 'Fertilizer:'}</strong> {recommendations.chemical.name}
-              </p>
-              <p className="crop-subtitle" style={{ margin: '5px 0', fontSize: '15px' }}>
-                <strong>{language === 'kn' ? 'ಪ್ರಮಾಣ:' : language === 'hi' ? 'मात्रा:' : 'Quantity:'}</strong> {recommendations.chemical.quantity}
-              </p>
-              <p className="crop-subtitle" style={{ fontSize: '15px', color: '#2563eb' }}>
-                <strong>{language === 'kn' ? 'ಸಮಯ:' : language === 'hi' ? 'समय:' : 'Timing:'}</strong> {recommendations.chemical.timing}
-              </p>
+          <div className="cp-field">
+            <label htmlFor="crop-district">📍 District</label>
+            <input
+              id="crop-district"
+              type="text"
+              placeholder="e.g., Kalaburagi, Raichur, Bengaluru..."
+              value={formData.district}
+              onChange={(e) => setFormData({ ...formData, district: e.target.value })}
+            />
+          </div>
+
+          <div className="cp-field">
+            <label htmlFor="crop-soil">🌍 Soil Type</label>
+            <select
+              id="crop-soil"
+              value={formData.soilType}
+              onChange={(e) => setFormData({ ...formData, soilType: e.target.value })}
+            >
+              {SOIL_OPTIONS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="cp-field">
+            <label>🌤️ Season</label>
+            <div className="mini-pill-group">
+              {SEASONS.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`mini-pill ${formData.season === s.id ? 'active' : ''}`}
+                  onClick={() => setFormData({ ...formData, season: s.id })}
+                  title={s.label}
+                >
+                  {s.icon} {s.id.charAt(0).toUpperCase() + s.id.slice(1)}
+                </button>
+              ))}
             </div>
           </div>
+        </div>
+
+        {/* Row 2: Water + Previous Crop + Next Plan + Submit */}
+        <div className="planner-row-grid four align-end">
+          <div className="cp-field">
+            <label>💧 Water Availability</label>
+            <div className="mini-pill-group">
+              {WATER_LEVELS.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  className={`mini-pill ${formData.waterAvailability === w.id ? 'active' : ''}`}
+                  onClick={() => setFormData({ ...formData, waterAvailability: w.id })}
+                >
+                  {w.label.split(' ')[0]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="cp-field">
+            <label htmlFor="crop-prev">🔄 Previously Cultivated Crop</label>
+            <select
+              id="crop-prev"
+              value={PREVIOUS_CROPS.includes(formData.previousCrop) ? formData.previousCrop : 'custom'}
+              onChange={(e) => {
+                const val = e.target.value;
+                setFormData({
+                  ...formData,
+                  previousCrop: val === 'custom' ? '' : val
+                });
+              }}
+            >
+              {PREVIOUS_CROPS.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+              <option value="custom">Other (Type below)...</option>
+            </select>
+          </div>
+
+          <div className="cp-field">
+            <label htmlFor="crop-next">🌱 Next Crop Plan</label>
+            <div className="next-plan-combo">
+              <button
+                type="button"
+                className={`mini-pill ${formData.continueSame ? 'active' : ''}`}
+                onClick={() =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    continueSame: !prev.continueSame
+                  }))
+                }
+                title="Keep growing your main regional crop with intercropping"
+              >
+                {formData.continueSame ? '✓ Continue Same Crop' : 'Switch / Custom'}
+              </button>
+              {!formData.continueSame && (
+                <input
+                  id="crop-next"
+                  type="text"
+                  placeholder="Type desired crop..."
+                  value={formData.desiredCrop}
+                  onChange={(e) => setFormData({ ...formData, desiredCrop: e.target.value })}
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="cp-field">
+            <button type="submit" className="crop-plan-submit-btn" disabled={loading}>
+              {loading ? 'Checking Data...' : '🌾 Get Regional Plan'}
+            </button>
+          </div>
+        </div>
+      </form>
+
+      {error && <div className="error-message">{error}</div>}
+
+      {/* Full-Width Results Dashboard */}
+      {result && (
+        <div className="crop-results">
+          {/* Regional Belt & Live Mandi Strip */}
+          <div className="regional-belt-banner">
+            <div>
+              <div className="belt-eyebrow">
+                📍 {[result.location?.village, result.location?.district, result.location?.state]
+                  .filter(Boolean)
+                  .join(', ') || 'Regional Advisory'}
+              </div>
+              <h3>{result.location?.zone}</h3>
+              {result.location?.dominantCrops && (
+                <p>
+                  <strong>Main Crops Grown Here:</strong> {result.location.dominantCrops}
+                </p>
+              )}
+            </div>
+
+            {result.mandiArrivals?.length > 0 && (
+              <div className="live-mandi-box">
+                <span className="live-mandi-title">
+                  📊 Live {result.location?.district} Mandi Prices Today:
+                </span>
+                <div className="live-mandi-chips">
+                  {result.mandiArrivals.slice(0, 5).map((m, i) => (
+                    <span key={i} className="mandi-mini-pill">
+                      {m.commodity}: <strong>₹{m.modalPrice.toLocaleString('en-IN')}/qtl</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Continuous / Planned Crop Verdict */}
+          {result.plannedGuidance && (
+            <div className={`desired-verdict-card tone-${result.plannedGuidance.tone}`}>
+              <span className="verdict-eyebrow">
+                Cultivation Plan • {result.plannedGuidance.crop}
+              </span>
+              <h3>{result.plannedGuidance.verdict}</h3>
+              <p className="verdict-reason">{result.plannedGuidance.reason}</p>
+              <ul className="verdict-steps">
+                {result.plannedGuidance.actionSteps.map((step, i) => (
+                  <li key={i}>{step}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* 3-Column Recommended Regional Crops */}
+          <div className="section-heading" style={{ marginTop: '20px' }}>
+            <h3>✨ Recommended Crops for Your Area</h3>
+            <p>
+              Matched to your village/district growing belt, live mandi demand, and soil conditions
+            </p>
+          </div>
+
+          <div className="crop-rich-grid">
+            {(result.detailedRecommendations || []).map((item, idx) => (
+              <div key={`${item.name}-${idx}`} className="crop-rich-card">
+                <div className="crop-rich-top">
+                  <div className="crop-rich-identity">
+                    <span className="crop-rich-icon">{getCropIcon(item.name)}</span>
+                    <div>
+                      <h4>{item.name}</h4>
+                      <span className="crop-category-tag">{item.category}</span>
+                    </div>
+                  </div>
+                  <div className="match-score-pill">
+                    <strong>{item.suitabilityScore}%</strong>
+                    <span>Fit</span>
+                  </div>
+                </div>
+
+                {item.liveMandiPrice && (
+                  <div className="crop-live-price-tag">
+                    💰 Live Rate: <strong>₹{item.liveMandiPrice.toLocaleString('en-IN')}/qtl</strong>{' '}
+                    ({item.liveMandiMarket})
+                  </div>
+                )}
+
+                <p className="crop-why-text">{item.whyRecommended}</p>
+
+                <div className="crop-metrics-row">
+                  <div className="crop-metric">
+                    <span>Duration</span>
+                    <strong>{item.duration}</strong>
+                  </div>
+                  <div className="crop-metric">
+                    <span>Water</span>
+                    <strong>{item.waterNeed}</strong>
+                  </div>
+                  <div className="crop-metric">
+                    <span>Est. Yield</span>
+                    <strong>{item.yieldEstimate}</strong>
+                  </div>
+                </div>
+
+                <div className="crop-intercrop-box">
+                  <strong>🌱 Intercrop / Rotation:</strong> {item.intercropTip}
+                </div>
+
+                <div className="crop-fert-box">
+                  <strong>🧪 Fertilizer &amp; Care:</strong> {item.fertilizerTip}
+                </div>
+
+                <button
+                  type="button"
+                  className="crop-order-btn"
+                  onClick={() => navigate('/order')}
+                >
+                  🛒 Order Seeds / Fertilizer →
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {/* Soil Preparation Checklist */}
+          {result.soilCareChecklist?.length > 0 && (
+            <div className="weather-advisory-card" style={{ marginTop: '22px' }}>
+              <h3>📋 Village &amp; Soil Preparation Checklist</h3>
+              <ul>
+                {result.soilCareChecklist.map((tip, i) => (
+                  <li key={i}>{tip}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
     </div>

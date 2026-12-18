@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { isAuthenticated } from './utils/auth';
+import { SiteConfigProvider } from './context/SiteConfigContext';
 import Navbar from './components/Navbar';
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -12,8 +13,6 @@ import Order from './pages/Order';
 import MyOrders from './pages/MyOrders';
 import AdminDashboard from './pages/AdminDashboard';
 import DiseaseDetection from './pages/DiseaseDetection';
-import VoiceAssistant from './components/VoiceAssistant';
-import { LanguageProvider } from './context/LanguageContext';
 import './styles/App.css';
 
 const PrivateRoute = ({ children }) => {
@@ -22,9 +21,9 @@ const PrivateRoute = ({ children }) => {
 
 function App() {
   return (
-    <LanguageProvider>
+    <SiteConfigProvider>
       <Router>
-        <Routes>
+      <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/dashboard" element={
@@ -83,14 +82,6 @@ function App() {
             </>
           </PrivateRoute>
         } />
-        <Route path="/voice" element={
-          <PrivateRoute>
-            <>
-              <Navbar />
-              <VoiceAssistant />
-            </>
-          </PrivateRoute>
-        } />
         <Route path="/admin" element={
           <PrivateRoute>
             <>
@@ -101,8 +92,8 @@ function App() {
         } />
         <Route path="/" element={<Navigate to="/login" />} />
       </Routes>
-    </Router>
-   </LanguageProvider>
+      </Router>
+    </SiteConfigProvider>
   );
 }
 

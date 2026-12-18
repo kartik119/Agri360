@@ -32,7 +32,7 @@ exports.register = async (req, res) => {
     }
 
     // Check if user exists
-    const existingUser = await User.findOne({ email });
+    const existingUser = await User.findOne({ where: { email } });
     if (existingUser) {
       console.log('❌ User already exists');
       return res.status(400).json({ msg: 'User already exists with this email' });
@@ -83,7 +83,7 @@ exports.login = async (req, res) => {
     }
 
     // Find user
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ where: { email } });
     if (!user) {
       console.log('❌ User not found');
       return res.status(400).json({ msg: 'Invalid email or password' });
@@ -120,7 +120,9 @@ exports.login = async (req, res) => {
 // Get current user (optional - useful for checking if token is valid)
 exports.getCurrentUser = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).select('id name email role');
+    const user = await User.findByPk(req.user.id, {
+      attributes: ['id', 'name', 'email', 'role']
+    });
     
     if (!user) {
       return res.status(404).json({ msg: 'User not found' });

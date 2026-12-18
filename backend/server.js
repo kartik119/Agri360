@@ -1,16 +1,22 @@
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
+const bcrypt = require('bcryptjs');
 const db = require('./models');
+const { DEFAULT_CONFIG } = require('./utils/siteConfigDefaults');
+const { startDailySyncScheduler } = require('./utils/mandiSync');
 
 dotenv.config();
 
 const app = express();
 
 // Middleware
-app.use(cors());
+app.use(cors({
+  origin: 'http://localhost:5173',  // Changed from 3000 to 5173
+  credentials: true
+}));
 
-app.use(express.json());
+app.use(express.json({ limit: '5mb' }));
 
 // Request logging
 app.use((req, res, next) => {
@@ -19,26 +25,42 @@ app.use((req, res, next) => {
 });
 
 // Database initialization
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
-
 const initDatabase = async () => {
   try {
-    let uri = process.env.MONGODB_URI;
+    await db.sequelize.authenticate();
+    console.log('✅ Database connection established');
     
-    // Try to connect to provided URI, fallback to Memory Server if failed or local not running
-    try {
-      await mongoose.connect(uri || 'mongodb://127.0.0.1:27017/agri360', { serverSelectionTimeoutMS: 2000 });
-      console.log('✅ MongoDB connected successfully');
-    } catch (err) {
-      console.log('⚠️ Local MongoDB not found, starting In-Memory MongoDB for seamless demo...');
-      const mongoServer = await MongoMemoryServer.create();
-      const memoryUri = mongoServer.getUri();
-      await mongoose.connect(memoryUri);
-      console.log('✅ In-Memory MongoDB connected successfully at ' + memoryUri);
+    // IMPORTANT: Only use { alter: true } for stable long-term operation
+    // This updates tables without deleting data
+    await db.sequelize.sync();
+    console.log('✅ Database synced successfully');
+
+    // Seed default site config sections if missing
+    for (const [key, value] of Object.entries(DEFAULT_CONFIG)) {
+      const existing = await db.SiteConfig.findByPk(key);
+      if (!existing) {
+        await db.SiteConfig.create({ key, value });
+      }
     }
+
+    // Seed default admin account if no admin exists yet
+    const adminExists = await db.User.findOne({ where: { role: 'admin' } });
+    if (!adminExists) {
+      const salt = await bcrypt.genSalt(10);
+      const hashedPassword = await bcrypt.hash('Admin@123', salt);
+      await db.User.create({
+        name: 'Agri 360 Admin',
+        email: 'admin@agri360.com',
+        password: hashedPassword,
+        role: 'admin'
+      });
+      console.log('🛡️ Default admin created: admin@agri360.com / Admin@123');
+    }
+
+    // Start background daily APMC mandi price sync
+    startDailySyncScheduler(db.MandiPrice);
   } catch (error) {
-    console.error('❌ MongoDB connection failed:', error.message);
+    console.error('❌ Database initialization failed:', error.message);
     process.exit(1);
   }
 };
@@ -52,6 +74,8 @@ app.use('/api/crop', require('./routes/crop'));
 app.use('/api/market', require('./routes/market'));
 app.use('/api/orders', require('./routes/order'));
 app.use('/api/disease', require('./routes/disease'));
+app.use('/api/config', require('./routes/config'));
+app.use('/api/admin', require('./routes/admin'));
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {

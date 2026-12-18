@@ -1,146 +1,122 @@
-import React, { useState, useEffect } from 'react';
-import { orderAPI } from '../utils/api';
-import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import React, { useState, useEffect, useCallback } from 'react';
+import { adminAPI } from '../utils/api';
+import { getUser } from '../utils/auth';
+import OverviewModule from '../components/admin/OverviewModule';
+import BrandingModule from '../components/admin/BrandingModule';
+import FeaturesModule from '../components/admin/FeaturesModule';
+import CropsModule from '../components/admin/CropsModule';
+import PricesModule from '../components/admin/PricesModule';
+import OrdersModule from '../components/admin/OrdersModule';
+import UsersModule from '../components/admin/UsersModule';
+import DiseasesModule from '../components/admin/DiseasesModule';
+
+const NAV_MODULES = [
+  { id: 'overview', label: 'Overview', icon: '📊' },
+  { id: 'branding', label: 'Branding & Logo', icon: '🎨' },
+  { id: 'features', label: 'Website Sections', icon: '🧩' },
+  { id: 'crops', label: 'Crop Rules', icon: '🌾' },
+  { id: 'prices', label: 'Market Prices', icon: '💰' },
+  { id: 'orders', label: 'Orders', icon: '📦' },
+  { id: 'users', label: 'Users & Roles', icon: '👥' },
+  { id: 'diseases', label: 'Disease AI DB', icon: '🔬' }
+];
 
 const AdminDashboard = () => {
-  const [orders, setOrders] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const user = getUser();
+  const [activeModule, setActiveModule] = useState('overview');
+  const [overview, setOverview] = useState(null);
+  const [loadingOverview, setLoadingOverview] = useState(true);
+  const [notice, setNotice] = useState(null);
 
-  useEffect(() => {
-    const fetchOrders = async () => {
-      try {
-        const response = await orderAPI.getAllOrders();
-        setOrders(response.data?.orders || response.data || []);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchOrders();
+  const loadOverview = useCallback(async () => {
+    setLoadingOverview(true);
+    try {
+      const res = await adminAPI.getOverview();
+      setOverview(res.data.stats);
+    } catch (err) {
+      console.error('Overview error:', err.message);
+    } finally {
+      setLoadingOverview(false);
+    }
   }, []);
 
-  const activityData = [
-    { name: 'Mon', users: 400, queries: 240 },
-    { name: 'Tue', users: 300, queries: 139 },
-    { name: 'Wed', users: 200, queries: 980 },
-    { name: 'Thu', users: 278, queries: 390 },
-    { name: 'Fri', users: 189, queries: 480 },
-    { name: 'Sat', users: 239, queries: 380 },
-    { name: 'Sun', users: 349, queries: 430 },
-  ];
+  useEffect(() => {
+    if (user?.role === 'admin') {
+      loadOverview();
+    }
+  }, [user?.role, loadOverview]);
 
-  if (loading) return <div className="loading">⏳ Loading Dashboard...</div>;
+  const notify = (type, text) => {
+    setNotice({ type, text });
+    setTimeout(() => {
+      setNotice((prev) => (prev?.text === text ? null : prev));
+    }, 5000);
+  };
+
+  if (user?.role !== 'admin') {
+    return (
+      <div className="container page-shell">
+        <div className="card" style={{ textAlign: 'center', padding: '48px 24px' }}>
+          <h2>Admin Access Required</h2>
+          <p style={{ color: '#6b8074', marginTop: '8px' }}>
+            Only accounts with the <strong>admin</strong> role can access the modular Admin Panel.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="container">
+    <div className="container page-shell">
       <div className="page-header">
-        <h2>👨‍🌾 Admin Dashboard</h2>
-        <p>Manage platform activity, orders, and view analytics</p>
+        <h2>🛡️ Agri 360 Admin Control Center</h2>
+        <p>Modular admin workspace to customize branding, sections, crops, prices, orders, users, and AI disease profiles.</p>
       </div>
 
-      <div className="dashboard-stats" style={{ marginBottom: '30px' }}>
-        <div className="stat-card">
-          <div className="stat-icon">👥</div>
-          <div className="stat-info">
-            <h4>Total Users</h4>
-            <p>1,245</p>
-          </div>
+      {notice && (
+        <div className={notice.type === 'error' ? 'error-message' : 'success-message'}>
+          {notice.text}
         </div>
-        <div className="stat-card">
-          <div className="stat-icon">📦</div>
-          <div className="stat-info">
-            <h4>Active Orders</h4>
-            <p>{orders.length}</p>
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-icon">📈</div>
-          <div className="stat-info">
-            <h4>Market Prices</h4>
-            <p>156</p>
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-icon">🔔</div>
-          <div className="stat-info">
-            <h4>Alerts Sent</h4>
-            <p>45</p>
-          </div>
-        </div>
-      </div>
+      )}
 
-      <div className="grid" style={{ marginBottom: '40px' }}>
-        <div className="card">
-          <h3>User Activity (Weekly)</h3>
-          <div style={{ height: '300px' }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={activityData}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="name" />
-                <YAxis />
-                <Tooltip />
-                <Line type="monotone" dataKey="users" stroke="#3b82f6" strokeWidth={3} name="Active Users" />
-                <Line type="monotone" dataKey="queries" stroke="#10b981" strokeWidth={3} name="Voice Queries" />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-        
-        <div className="card">
-          <h3>Disease Detections</h3>
-          <div style={{ height: '300px' }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={[
-                { name: 'Tomato', count: 120 },
-                { name: 'Potato', count: 80 },
-                { name: 'Wheat', count: 50 },
-                { name: 'Rice', count: 90 },
-              ]}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="name" />
-                <YAxis />
-                <Tooltip />
-                <Bar dataKey="count" fill="#2d7a3e" />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </div>
+      <div className="admin-layout">
+        <aside className="admin-sidebar">
+          <div className="admin-sidebar-label">Admin Modules</div>
+          <nav className="admin-nav-list">
+            {NAV_MODULES.map((mod) => (
+              <button
+                key={mod.id}
+                type="button"
+                className={`admin-nav-btn ${activeModule === mod.id ? 'active' : ''}`}
+                onClick={() => setActiveModule(mod.id)}
+              >
+                <span className="admin-nav-icon">{mod.icon}</span>
+                <span>{mod.label}</span>
+              </button>
+            ))}
+          </nav>
+        </aside>
 
-      <div className="card">
-        <h3>Recent Orders</h3>
-        <div className="table-container">
-          <table>
-            <thead>
-              <tr>
-                <th>Customer Name</th>
-                <th>Email</th>
-                <th>Product</th>
-                <th>Quantity</th>
-                <th>Contact</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {orders.map((order, i) => (
-                <tr key={order._id || i}>
-                  <td>{order.userId?.name || 'Unknown'}</td>
-                  <td>{order.userId?.email || 'N/A'}</td>
-                  <td>{order.productName}</td>
-                  <td>{order.quantity}</td>
-                  <td>{order.contactNumber}</td>
-                  <td>{order.status || 'Pending'}</td>
-                </tr>
-              ))}
-              {orders.length === 0 && (
-                <tr>
-                  <td colSpan="6" style={{ textAlign: 'center' }}>No orders found.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <main className="admin-content">
+          {activeModule === 'overview' && (
+            <OverviewModule
+              overview={overview}
+              loading={loadingOverview}
+              onSelectModule={setActiveModule}
+            />
+          )}
+          {activeModule === 'branding' && <BrandingModule onNotify={notify} />}
+          {activeModule === 'features' && <FeaturesModule onNotify={notify} />}
+          {activeModule === 'crops' && <CropsModule onNotify={notify} />}
+          {activeModule === 'prices' && <PricesModule onNotify={notify} />}
+          {activeModule === 'orders' && (
+            <OrdersModule onNotify={notify} onDataChanged={loadOverview} />
+          )}
+          {activeModule === 'users' && (
+            <UsersModule onNotify={notify} onDataChanged={loadOverview} />
+          )}
+          {activeModule === 'diseases' && <DiseasesModule onNotify={notify} />}
+        </main>
       </div>
     </div>
   );

@@ -1,14 +1,55 @@
-const mongoose = require('mongoose');
+const { DataTypes } = require('sequelize');
 
-const orderSchema = new mongoose.Schema({
-  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-  productType: { type: String, required: true },
-  productName: { type: String, required: true },
-  quantity: { type: Number, required: true },
-  price: { type: Number, default: 0 },
-  contactNumber: { type: String, required: true },
-  address: { type: String, required: true },
-  status: { type: String, default: 'pending', enum: ['pending', 'confirmed', 'delivered', 'cancelled'] }
-}, { timestamps: true });
+module.exports = (sequelize) => {
+  const Order = sequelize.define('Order', {
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true
+    },
+    userId: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: 'Users',
+        key: 'id'
+      }
+    },
+    productType: {
+      type: DataTypes.STRING,
+      allowNull: false
+    },
+    productName: {
+      type: DataTypes.STRING,
+      allowNull: false
+    },
+    quantity: {
+      type: DataTypes.INTEGER,
+      allowNull: false
+    },
+    price: {
+      type: DataTypes.FLOAT,
+      defaultValue: 0
+    },
+    contactNumber: {
+      type: DataTypes.STRING,
+      allowNull: false
+    },
+    address: {
+      type: DataTypes.TEXT,
+      allowNull: false
+    },
+    status: {
+      type: DataTypes.STRING,
+      defaultValue: 'pending',
+      validate: {
+        isIn: [['pending', 'confirmed', 'delivered', 'cancelled']]
+      }
+    }
+  }, {
+    tableName: 'Orders',
+    timestamps: true
+  });
 
-module.exports = mongoose.model('Order', orderSchema);
+  return Order;
+};
